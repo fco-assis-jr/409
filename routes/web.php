@@ -41,8 +41,13 @@ Route::middleware('auth:oracle')->group(function () {
 
     Route::get('/transferir-conferente', fn() => Inertia::render('TransferirConferente'))->name('transferir.conferente');
 
+    Route::get('/transferir-rm', fn() => Inertia::render('TransferirRM'))->name('transferir.rm');
+
     // API interna (prefixada com /api)
     Route::prefix('api')->group(function () {
+        Route::get('/rm', [CadastroController::class, 'buscarRm']);
+        Route::get('/filiais-rm', [CadastroController::class, 'filiaisRm']);
+        Route::post('/transferir-rm', [CadastroController::class, 'transferirRm']);
         Route::get('/perfis', [CadastroController::class, 'perfis']);
         Route::get('/filiais', [CadastroController::class, 'filiais']);
         Route::get('/funcionarios', [CadastroController::class, 'buscarFuncionarios']);

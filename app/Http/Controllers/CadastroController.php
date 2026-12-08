@@ -160,6 +160,100 @@ class CadastroController extends Controller
         }
     }
 
+    private const FILIAIS_RM = ['2', '3', '4', '5', '6', '7', '8', '9', '10', '12', '13', '14'];
+
+    public function filiaisRm()
+    {
+        return response()->json(Pcfilial::selectRaw('TRIM(CODIGO) as codfilial, FANTASIA as local')
+            ->whereIn(DB::raw('TRIM(CODIGO)'), self::FILIAIS_RM)
+            ->orderByRaw('TO_NUMBER(TRIM(CODIGO))')->get());
+    }
+
+    public function buscarRm(Request $request)
+    {
+        $dados = $request->validate(['nome' => ['nullable', 'string', 'max:100']]);
+        $busca = trim($dados['nome'] ?? '');
+        if (mb_strlen($busca) < 3 && !ctype_digit($busca)) {
+            return response()->json([]);
+        }
+        return response()->json(Pcempr::selectRaw('NOME as nome, MATRICULA as matricula, CODFILIAL as codfilial, CODUSUR as codusur, USUARIOBD as usuariobd')
+            ->where('SITUACAO', 'A')->where('CODSETOR', 38)->where('CODPERFIL', 5771)
+            ->where(function ($query) use ($busca) {
+                $query->whereRaw('UPPER(NOME) LIKE UPPER(?)', ["%{$busca}%"])
+                    ->orWhereRaw('TO_CHAR(MATRICULA) = ?', [$busca]);
+            })->orderBy('NOME')->limit(20)->get());
+    }
+
+    public function transferirRm(Request $request)
+    {
+        $dados = $request->validate([
+            'matricula_destino' => ['required', 'integer', 'min:1'],
+            'filial_destino' => ['required', 'integer'],
+            'filial_origem' => ['required', 'integer'],
+        ]);
+        $matricula = (int) $dados['matricula_destino'];
+        $destino = (int) $dados['filial_destino'];
+        $origemEsperada = (int) $dados['filial_origem'];
+        $operador = Auth::guard('oracle')->user()->matricula ?? null;
+        if (!is_numeric($operador) || (int) $operador <= 0) {
+            return response()->json(['mensagem' => 'Operador não identificado.'], 422);
+        }
+        if (!in_array((string) $destino, self::FILIAIS_RM, true)) {
+            return response()->json(['mensagem' => 'Filial de destino não autorizada.'], 422);
+        }
+        $db = DB::connection('oracle');
+        try {
+            $origem = $db->transaction(function () use ($db, $matricula, $destino, $origemEsperada, $operador) {
+                if (!$db->table('PCFILIAL')->whereRaw('TRIM(CODIGO) = ?', [(string) $destino])->exists()) {
+                    throw new \DomainException('Filial de destino inexistente.');
+                }
+                $rm = $db->table('PCEMPR')->select('CODFILIAL')
+                    ->where('MATRICULA', $matricula)->where('SITUACAO', 'A')
+                    ->where('CODSETOR', 38)->where('CODPERFIL', 5771)->lockForUpdate()->first();
+                if (!$rm) {
+                    throw new \DomainException('RM ativo do setor 38 e perfil 5771 não encontrado.');
+                }
+                $origem = (int) $rm->codfilial;
+                if ($origem !== $origemEsperada) {
+                    throw new \DomainException('A filial atual mudou. Consulte o funcionário novamente.');
+                }
+                if ($origem === $destino) {
+                    throw new \DomainException('Funcionário já está na filial de destino.');
+                }
+                $permissao = fn (int $filial) => $db->table('PCLIB')
+                    ->where('CODFUNC', $matricula)->where('CODTABELA', 1)
+                    ->whereRaw("LTRIM(TRIM(CODIGOA), '0') = ?", [(string) $filial]);
+                if ($origem !== 2) {
+                    $permissao($origem)->delete();
+                }
+                foreach (array_unique([$destino, 2]) as $filial) {
+                    if (!$permissao($filial)->exists()) {
+                        $db->table('PCLIB')->insert([
+                            'CODFUNC' => $matricula, 'CODTABELA' => 1,
+                            'CODIGOA' => (string) $filial, 'CODIGON' => 0,
+                            'CODFUNC_LIB' => (int) $operador, 'DATA_LIB' => DB::raw('SYSDATE'),
+                        ]);
+                    }
+                }
+                $db->table('PCEMPR')->where('MATRICULA', $matricula)->update(['CODFILIAL' => $destino]);
+                return $origem;
+            });
+        } catch (\DomainException $e) {
+            return response()->json(['mensagem' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('Falha ao transferir RM', ['matricula' => $matricula, 'filial' => $destino, 'erro' => $e->getMessage()]);
+            return response()->json(['mensagem' => 'Não foi possível transferir o RM.'], 500);
+        }
+        $mensagem = "RM {$matricula} transferido da filial {$origem} para {$destino}. Liberações 131 atualizadas.";
+        try {
+            $this->registrarLog($request, (string) $operador, $mensagem);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('Falha no log de transferência RM', ['erro' => $e->getMessage()]);
+            $mensagem .= ' Atenção: transferência concluída, mas o log de transferência não foi gravado.';
+        }
+        return response()->json(['mensagem' => $mensagem]);
+    }
+
     public function transfunc(Request $request)
     {
         $perfil = $request->input('perfil_codigo');

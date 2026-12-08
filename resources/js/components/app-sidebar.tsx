@@ -1,4 +1,4 @@
-import { Upload , FileText  } from 'lucide-react'
+import { Upload , FileText, Truck  } from 'lucide-react'
 import * as React from 'react'
 import { usePage } from '@inertiajs/react'
 import { NavMain } from '@/components/nav-main'
@@ -14,7 +14,7 @@ import {
 import type { User } from '@/types'
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
-  const { props: pageProps } = usePage<{ auth: { user: User } }>()
+  const { props: pageProps, url } = usePage<{ auth: { user: User } }>()
   const user = pageProps.auth.user
 
   const primeiroNome =
@@ -45,10 +45,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         isActive: false,
       },
       {
-        title: 'Transferir Conferente',
-        url: '/transferir-conferente',
-        icon: Upload,
-        isActive: false,
+        title: 'Transferência Expedição',
+        url: '#',
+        icon: Truck,
+        isActive: ['/transferir-conferente', '/transferir-rm'].includes(url.split('?')[0]),
+        items: [
+          { title: 'Transferência Conferente', url: '/transferir-conferente' },
+          { title: 'Transferência RM', url: '/transferir-rm' },
+        ],
       },
       {
         title: 'Logs',
